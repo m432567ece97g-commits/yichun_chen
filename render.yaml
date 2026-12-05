@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: tw-liquidation-top100
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - key: TZ
+        value: Asia/Taipei
+      # 若希望開啟網頁需要輸入密碼，可在 Render 後台設定 APP_PASSWORD 環境變數
+      - key: APP_PASSWORD
+        value: ""
