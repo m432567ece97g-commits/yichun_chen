@@ -8,6 +8,3 @@ services:
     envVars:
       - key: TZ
         value: Asia/Taipei
-      # 若希望開啟網頁需要輸入密碼，可在 Render 後台設定 APP_PASSWORD 環境變數
-      - key: APP_PASSWORD
-        value: ""
