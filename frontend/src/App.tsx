@@ -23,6 +23,7 @@ import { StockDetailModal } from './components/StockDetailModal';
 import type {
   CalcMode,
   MarketFilter,
+  NciMode,
   RankedStockItem,
   RankingResponse,
   StockTrendData,
@@ -56,12 +57,13 @@ export default function App() {
   const [mode, setMode] = useState<CalcMode>('ncav');
   const [currentRate, setCurrentRate] = useState(100); // %
   const [nonCurrentRate, setNonCurrentRate] = useState(0); // %
-  const [deductNci, setDeductNci] = useState(true);
+  const [nciMode, setNciMode] = useState<NciMode>('proportional');
 
   const [market, setMarket] = useState<MarketFilter>('all');
   const [minVolumeLots, setMinVolumeLots] = useState(0);
   const [minPrice, setMinPrice] = useState(0);
   const [minCurrentRatio, setMinCurrentRatio] = useState(0);
+  const [minParentRatio, setMinParentRatio] = useState(0);
   const [onlyNetNet, setOnlyNetNet] = useState(false);
   const [search, setSearch] = useState('');
 
@@ -97,11 +99,12 @@ export default function App() {
     p.set('mode', mode);
     p.set('current_rate', String(currentRate / 100));
     p.set('non_current_rate', String(nonCurrentRate / 100));
-    p.set('deduct_nci', String(deductNci));
+    p.set('nci_mode', nciMode);
     p.set('market', market);
     p.set('min_volume_lots', String(minVolumeLots));
     p.set('min_price', String(minPrice));
     p.set('min_current_ratio', String(minCurrentRatio));
+    p.set('min_parent_ratio', String(minParentRatio));
     p.set('only_net_net', String(onlyNetNet));
     if (search.trim()) p.set('search', search.trim());
     p.set('limit', '100');
@@ -110,11 +113,12 @@ export default function App() {
     mode,
     currentRate,
     nonCurrentRate,
-    deductNci,
+    nciMode,
     market,
     minVolumeLots,
     minPrice,
     minCurrentRatio,
+    minParentRatio,
     onlyNetNet,
     search,
   ]);
@@ -426,15 +430,29 @@ export default function App() {
               ))}
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
-              <input
-                type="checkbox"
-                checked={deductNci}
-                onChange={(e) => setDeductNci(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-              />
-              <span className="font-medium">扣除少數股權（非控制權益）</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="font-semibold text-slate-600">少數股權：</span>
+              <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-0.5">
+                {[
+                  { id: 'proportional' as const, label: '比例歸屬 (公允)' },
+                  { id: 'full' as const, label: '全額扣除 (極保守)' },
+                  { id: 'none' as const, label: '不扣除' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setNciMode(opt.id)}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                      nciMode === opt.id
+                        ? 'bg-white text-emerald-700 shadow-sm'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           {/* Optional Custom Sliders */}
@@ -530,6 +548,20 @@ export default function App() {
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 流動比率 ≥ 200%
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMinParentRatio((v) => (v >= 0.9 ? 0 : 0.9))}
+                className={`flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                  minParentRatio >= 0.9
+                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                }`}
+                title="過濾掉非控制權益（少數股權）超過 10% 的複雜控股集團"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                純粹結構 (母公司佔比≥90%)
               </button>
 
               <button

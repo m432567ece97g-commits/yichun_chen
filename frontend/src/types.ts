@@ -1,4 +1,5 @@
 export type CalcMode = 'ncav' | 'graham_conservative' | 'custom';
+export type NciMode = 'proportional' | 'full' | 'none';
 export type MarketFilter = 'all' | 'TWSE' | 'TPEx';
 export type TrendPeriod = '1q' | '6m' | '1y' | '3y';
 
@@ -38,6 +39,7 @@ export interface RankedStockItem {
   total_liabilities_k: number;
   nci_k: number;
   parent_equity_k: number;
+  parent_equity_ratio: number;
   shares_k: number;
   bvps: number;
   pb_ratio: number | null;
@@ -68,7 +70,7 @@ export interface RankingMeta {
   mode: CalcMode;
   current_rate: number;
   non_current_rate: number;
-  deduct_nci: boolean;
+  nci_mode: NciMode;
 }
 
 export interface RankingResponse {
@@ -90,6 +92,8 @@ export interface StockDetailBreakdown {
   goodwill_and_intangibles?: number;
   total_liabilities?: number;
   minority_interest?: number;
+  parent_equity_ratio?: number;
   graham_granular_per_share?: number | null;
+  graham_granular_full_deduct_per_share?: number | null;
   message?: string;
 }

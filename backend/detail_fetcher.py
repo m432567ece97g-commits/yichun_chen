@@ -34,7 +34,7 @@ def _pick(col: pd.Series, keys: List[str], default: float = 0.0) -> float:
 def fetch_stock_detail_breakdown(code: str, market: str = "TWSE") -> Dict[str, Any]:
     """Fetch granular balance sheet sub-items (Cash, AR, Inventory, Net PPE, Goodwill) from Yahoo Finance."""
     clean = code.strip().upper()
-    cpath = DETAIL_CACHE_DIR / f"{clean}.json"
+    cpath = DETAIL_CACHE_DIR / f"v2_{clean}.json"
     now = time.time()
 
     if cpath.exists() and (now - cpath.stat().st_mtime) < DETAIL_TTL:
@@ -80,13 +80,28 @@ def fetch_stock_detail_breakdown(code: str, market: str = "TWSE") -> Dict[str, A
     if goodwill_intang == 0.0:
         goodwill_intang = _pick(col, ["Goodwill"], 0.0) + _pick(col, ["Other Intangible Assets"], 0.0)
     total_liab = _pick(col, ["Total Liabilities Net Minority Interest"], 0.0)
-    nci = _pick(col, ["Minority Interest"], 0.0)
+    nci = max(0.0, _pick(col, ["Minority Interest"], 0.0))
+    parent_equity = _pick(col, ["Common Stock Equity", "Stockholders Equity"], 0.0)
+    total_equity = parent_equity + nci
+    parent_ratio = (
+        max(0.0, min(1.0, parent_equity / total_equity))
+        if (parent_equity > 0 and total_equity > 0)
+        else (1.0 if nci <= 0 else 0.0)
+    )
     shares = _pick(col, ["Ordinary Shares Number", "Share Issued"], 0.0)
 
-    # Granular Graham formula: Cash 100% + AR 80% + Inv 50% + Net PPE 15% - Total Liab - NCI
+    # Granular Graham formula (Cash 100% + AR 80% + Inv 50% + Net PPE 15% - Total Liab)
     graham_assets = cash_st * 1.0 + receivables * 0.80 + inventory * 0.50 + net_ppe * 0.15
-    graham_net = graham_assets - total_liab - nci
-    graham_per_share = (graham_net / shares) if shares > 0 else None
+    consolidated_graham_net = graham_assets - total_liab
+    # 1. Fair proportional attribution (default)
+    graham_prop_net = (
+        consolidated_graham_net * parent_ratio
+        if (parent_equity > 0 and total_equity > 0)
+        else (consolidated_graham_net - nci)
+    )
+    graham_prop_per_share = (graham_prop_net / shares) if shares > 0 else None
+    # 2. Ultra-conservative full NCI deduction
+    graham_full_per_share = ((consolidated_graham_net - nci) / shares) if shares > 0 else None
 
     result = {
         "available": True,
@@ -102,7 +117,9 @@ def fetch_stock_detail_breakdown(code: str, market: str = "TWSE") -> Dict[str, A
         "goodwill_and_intangibles": round(goodwill_intang, 2),
         "total_liabilities": round(total_liab, 2),
         "minority_interest": round(nci, 2),
-        "graham_granular_per_share": round(graham_per_share, 2) if graham_per_share is not None else None,
+        "parent_equity_ratio": round(parent_ratio, 4),
+        "graham_granular_per_share": round(graham_prop_per_share, 2) if graham_prop_per_share is not None else None,
+        "graham_granular_full_deduct_per_share": round(graham_full_per_share, 2) if graham_full_per_share is not None else None,
     }
 
     try:

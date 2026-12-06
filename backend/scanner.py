@@ -229,22 +229,46 @@ def compute_liquidation_for_stock(
     stock: Dict[str, Any],
     current_rate: float,
     non_current_rate: float,
-    deduct_nci: bool,
-) -> Tuple[float, float]:
+    nci_mode: str = "proportional",
+) -> Tuple[float, float, float]:
     """
-    Compute (liquidation_per_share, liquidation_to_price_pct).
-    All balance sheet numbers are in TWD thousands (千元) and shares_k in thousands of shares (千股),
-    so their ratio is exact TWD per share (元/股).
+    Compute (liquidation_per_share, liquidation_to_price_pct, parent_equity_ratio).
+    nci_mode:
+      - "proportional" (default, fair): multiply consolidated net liquidation by parent equity share
+        alpha = parent_equity / (parent_equity + nci), eliminating double-penalizing subsidiary PPE.
+      - "full" (ultra-conservative): deduct 100% of book NCI from consolidated net liquidation.
+      - "none": raw consolidated net liquidation without NCI adjustment.
     """
     est_assets_k = (
         stock["current_assets_k"] * current_rate
         + stock["non_current_assets_k"] * non_current_rate
     )
-    liab_k = stock["total_liabilities_k"] + (stock["nci_k"] if deduct_nci else 0.0)
-    liq_total_k = est_assets_k - liab_k
+    total_liab_k = stock["total_liabilities_k"]
+    nci_k = max(0.0, stock.get("nci_k") or 0.0)
+    parent_eq_k = stock.get("parent_equity_k") or 0.0
+    total_eq_k = parent_eq_k + nci_k
+
+    if parent_eq_k > 0 and total_eq_k > 0:
+        parent_ratio = max(0.0, min(1.0, parent_eq_k / total_eq_k))
+    else:
+        parent_ratio = 1.0 if nci_k <= 0 else 0.0
+
+    consolidated_net_k = est_assets_k - total_liab_k
+
+    if nci_mode == "proportional":
+        if parent_eq_k > 0 and total_eq_k > 0:
+            liq_total_k = consolidated_net_k * parent_ratio
+        else:
+            # Insolvent / negative equity fallback: deduct full NCI conservatively
+            liq_total_k = consolidated_net_k - nci_k
+    elif nci_mode == "full":
+        liq_total_k = consolidated_net_k - nci_k
+    else:
+        liq_total_k = consolidated_net_k
+
     liq_per_share = liq_total_k / stock["shares_k"]
     ratio_pct = (liq_per_share / stock["close_price"]) * 100.0 if stock["close_price"] > 0 else 0.0
-    return liq_per_share, ratio_pct
+    return liq_per_share, ratio_pct, parent_ratio
 
 
 async def refresh_full_market_snapshot() -> Dict[str, Any]:
@@ -359,10 +383,10 @@ async def refresh_full_market_snapshot() -> Dict[str, Any]:
                 rp = rec["report_period"]
                 report_periods[rp] = report_periods.get(rp, 0) + 1
 
-        # Compute default NCAV ranking map for daily rank-change tracking
+        # Compute default NCAV ranking map (proportional fair attribution) for daily rank-change tracking
         scored = []
         for s in stocks:
-            _, ratio = compute_liquidation_for_stock(s, 1.0, 0.0, True)
+            _, ratio, _ = compute_liquidation_for_stock(s, 1.0, 0.0, "proportional")
             scored.append((s["code"], ratio))
         scored.sort(key=lambda x: x[1], reverse=True)
         default_ranks = {code: idx + 1 for idx, (code, _) in enumerate(scored)}
@@ -452,11 +476,12 @@ def query_top_ranking(
     mode: str = "ncav",
     current_rate: float = 1.0,
     non_current_rate: float = 0.0,
-    deduct_nci: bool = True,
+    nci_mode: str = "proportional",
     market: str = "all",
     min_volume_lots: float = 0.0,
     min_price: float = 0.0,
     min_current_ratio: float = 0.0,
+    min_parent_ratio: float = 0.0,
     only_net_net: bool = False,
     search: str = "",
     limit: int = 100,
@@ -473,8 +498,12 @@ def query_top_ranking(
         nc_rate = max(0.0, min(1.0, non_current_rate))
         formula_label = f"自訂折價（流動資產 {c_rate * 100:.0f}% + 非流動資產 {nc_rate * 100:.0f}% − 總負債）"
 
-    if deduct_nci:
-        formula_label += " − 非控制權益"
+    if nci_mode == "proportional":
+        formula_label += " × 母公司權益佔比（公允還原）"
+    elif nci_mode == "full":
+        formula_label += " − 全額少數股權（極保守）"
+    else:
+        formula_label += "（未調整少數股權）"
 
     prev_ranks: Dict[str, int] = snapshot.get("prev_ranks") or {}
     all_rows: List[Dict[str, Any]] = []
@@ -490,12 +519,15 @@ def query_top_ranking(
             if s["current_ratio"] is None or s["current_ratio"] < min_current_ratio:
                 continue
 
-        liq_per_share, liq_to_price_pct = compute_liquidation_for_stock(
-            s, c_rate, nc_rate, deduct_nci
+        liq_per_share, liq_to_price_pct, parent_ratio = compute_liquidation_for_stock(
+            s, c_rate, nc_rate, nci_mode
         )
-        # Also compute pure NCAV for side-by-side reference
-        ncav_per_share, ncav_to_price_pct = compute_liquidation_for_stock(
-            s, 1.0, 0.0, deduct_nci
+        if min_parent_ratio > 0 and parent_ratio < min_parent_ratio:
+            continue
+
+        # Also compute pure NCAV under the same nci_mode for side-by-side reference
+        ncav_per_share, ncav_to_price_pct, _ = compute_liquidation_for_stock(
+            s, 1.0, 0.0, nci_mode
         )
 
         if only_net_net and liq_to_price_pct < 150.0:
@@ -504,6 +536,7 @@ def query_top_ranking(
         all_rows.append(
             {
                 **s,
+                "parent_equity_ratio": round(parent_ratio, 4),
                 "liquidation_per_share": round(liq_per_share, 2),
                 "liquidation_to_price_pct": round(liq_to_price_pct, 2),
                 "ncav_per_share": round(ncav_per_share, 2),
@@ -521,7 +554,20 @@ def query_top_ranking(
     for idx, row in enumerate(all_rows):
         rank = idx + 1
         row["rank"] = rank
-        prev = prev_ranks.get(row["code"]) if mode == "ncav" and market == "all" and min_volume_lots == 0 and min_price == 0 and min_current_ratio == 0 and not only_net_net else None
+        prev = (
+            prev_ranks.get(row["code"])
+            if (
+                mode == "ncav"
+                and nci_mode == "proportional"
+                and market == "all"
+                and min_volume_lots == 0
+                and min_price == 0
+                and min_current_ratio == 0
+                and min_parent_ratio == 0
+                and not only_net_net
+            )
+            else None
+        )
         row["rank_change"] = (prev - rank) if prev is not None else None
 
     # Market-wide stats on eligible pool
@@ -565,7 +611,7 @@ def query_top_ranking(
             "mode": mode,
             "current_rate": c_rate,
             "non_current_rate": nc_rate,
-            "deduct_nci": deduct_nci,
+            "nci_mode": nci_mode,
         },
         "items": filtered,
     }

@@ -203,9 +203,8 @@ export const StockDetailModal: React.FC<Props> = ({ stock, trend, onClose }) => 
                 { label: '流動資產', val: fmtYiFromK(stock.current_assets_k), sub: `${(stock.current_assets_k / stock.shares_k).toFixed(2)} 元/股` },
                 { label: '非流動資產', val: fmtYiFromK(stock.non_current_assets_k), sub: `${(stock.non_current_assets_k / stock.shares_k).toFixed(2)} 元/股` },
                 { label: '減：總負債', val: `−${fmtYiFromK(stock.total_liabilities_k)}`, sub: `負債比 ${stock.debt_ratio != null ? `${(stock.debt_ratio * 100).toFixed(1)}%` : '—'}`, danger: true },
-                { label: '減：非控制權益（少數股權）', val: `−${fmtYiFromK(stock.nci_k)}`, sub: '扣除子公司非母公司權益', danger: stock.nci_k > 0 },
-                { label: '母公司股東權益（一般淨值）', val: fmtYiFromK(stock.parent_equity_k), sub: `${stock.bvps.toFixed(2)} 元/股`, bold: true },
-                { label: '葛拉漢純 NCAV（流動資產 − 負債 − 少數股權）', val: `${stock.ncav_per_share.toFixed(2)} 元/股`, sub: `佔股價 ${stock.ncav_to_price_pct.toFixed(1)}%`, highlight: true },
+                { label: '母公司業主權益 / 非控制權益', val: `${fmtYiFromK(stock.parent_equity_k)} / ${fmtYiFromK(stock.nci_k)}`, sub: `母公司權益佔比 α = ${((stock.parent_equity_ratio ?? 1) * 100).toFixed(1)}%`, bold: true },
+                { label: '歸屬母公司純 NCAV（比例還原後）', val: `${stock.ncav_per_share.toFixed(2)} 元/股`, sub: `佔股價 ${stock.ncav_to_price_pct.toFixed(1)}% · 一般淨值 ${stock.bvps.toFixed(2)} 元`, highlight: true },
               ].map((row) => (
                 <div
                   key={row.label}
@@ -289,7 +288,7 @@ export const StockDetailModal: React.FC<Props> = ({ stock, trend, onClose }) => 
                 <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-amber-900">
-                      精算版葛拉漢清算價值（現金100%+應收80%+存貨50%+廠房15%−負債）
+                      精算版葛拉漢清算價值（比例歸屬公允值 · α={((detail.parent_equity_ratio ?? stock.parent_equity_ratio ?? 1) * 100).toFixed(1)}%）
                     </span>
                   </div>
                   <div className="mt-2 flex items-baseline justify-between">
@@ -310,6 +309,12 @@ export const StockDetailModal: React.FC<Props> = ({ stock, trend, onClose }) => 
                       </span>
                     )}
                   </div>
+                  {detail.graham_granular_full_deduct_per_share != null &&
+                    (detail.parent_equity_ratio ?? 1) < 0.99 && (
+                      <div className="mt-1.5 font-mono text-[11px] text-amber-800/80">
+                        對照（極保守全額扣除少數股權）：{detail.graham_granular_full_deduct_per_share.toFixed(2)} 元 / 股
+                      </div>
+                    )}
                   {cashToCurrentPct != null && (
                     <p className="mt-2 text-[11px] text-amber-800/90">
                       現金與短期投資約佔流動資產{' '}
