@@ -3,7 +3,7 @@ import json
 import math
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 import yfinance as yf
@@ -28,16 +28,16 @@ def _downsample(values: List[float], max_points: int = 20) -> List[float]:
     return [round(v, 2) for v in out]
 
 
-def _slice_period(points: List[Tuple[int, float]], days: int) -> Dict[str, Any]:
-    """Extract return % and sparkline points for the past `days` from weekly (ts, close) pairs."""
+def _slice_period(points: List[Tuple[int, float, float]], days: int) -> Dict[str, Any]:
+    """Extract return % and sparkline points for the past `days` from weekly (ts, high, close) tuples."""
     if len(points) < 2:
         return {"pct": None, "spark": []}
 
-    latest_ts, latest_price = points[-1]
+    latest_ts, _, latest_price = points[-1]
     cutoff_ts = latest_ts - days * 86400
 
     start_idx = 0
-    for i, (ts, _) in enumerate(points):
+    for i, (ts, _, _) in enumerate(points):
         if ts >= cutoff_ts:
             start_idx = max(0, i - 1) if i > 0 and (ts - cutoff_ts) > 4 * 86400 else i
             break
@@ -50,73 +50,109 @@ def _slice_period(points: List[Tuple[int, float]], days: int) -> Dict[str, Any]:
     if span_days < days * 0.55:
         return {"pct": None, "spark": []}
 
-    base_price = sub[0][1]
+    base_price = sub[0][2]
     if base_price <= 0:
         return {"pct": None, "spark": []}
 
     pct = ((latest_price - base_price) / base_price) * 100.0
-    spark = _downsample([p[1] for p in sub], max_points=20)
+    spark = _downsample([p[2] for p in sub], max_points=20)
     return {
         "pct": round(pct, 2),
         "spark": spark,
     }
 
 
+def _compute_52w_high_proximity(points: List[Tuple[int, float, float]]) -> Tuple[Optional[float], Optional[float]]:
+    """
+    Compute (high_52w, near_52w_high_pct) over the trailing 52 weeks (365 days).
+    Closer to 100% means stronger momentum (latest close / 52-week high * 100).
+    """
+    if not points:
+        return None, None
+    latest_ts, _, latest_close = points[-1]
+    cutoff_ts = latest_ts - 365 * 86400
+    recent = [p for p in points if p[0] >= cutoff_ts]
+    if not recent:
+        recent = points[-52:]
+    high_52w = max(max(p[1], p[2]) for p in recent)
+    if high_52w <= 0:
+        return None, None
+    # Ensure latest close doesn't push ratio above 100.0%
+    effective_high = max(high_52w, latest_close)
+    pct = min(100.0, (latest_close / effective_high) * 100.0)
+    return round(effective_high, 2), round(pct, 1)
+
+
 def _disk_cache_path(code: str) -> Path:
-    return TREND_CACHE_DIR / f"{code}.json"
+    return TREND_CACHE_DIR / f"v2_{code}.json"
 
 
-def _series_to_points(series: pd.Series) -> List[Tuple[int, float]]:
-    pts: List[Tuple[int, float]] = []
-    if series is None or series.empty:
+def _df_to_points(high_s: Optional[pd.Series], close_s: Optional[pd.Series]) -> List[Tuple[int, float, float]]:
+    pts: List[Tuple[int, float, float]] = []
+    if close_s is None or close_s.empty:
         return pts
-    clean_s = series.dropna()
-    for idx, val in clean_s.items():
+    clean_close = close_s.dropna()
+    for idx, c_val in clean_close.items():
         try:
-            f = float(val)
-            if math.isnan(f) or math.isinf(f) or f <= 0:
+            c = float(c_val)
+            if math.isnan(c) or math.isinf(c) or c <= 0:
                 continue
+            h = c
+            if high_s is not None and idx in high_s.index:
+                hv = high_s.loc[idx]
+                if not pd.isna(hv):
+                    hf = float(hv)
+                    if not math.isnan(hf) and not math.isinf(hf) and hf > 0:
+                        h = max(hf, c)
             ts = int(pd.Timestamp(idx).timestamp())
-            pts.append((ts, f))
+            pts.append((ts, h, c))
         except Exception:
             continue
     return pts
 
 
-def _extract_close_map(df: pd.DataFrame, tickers: List[str]) -> Dict[str, List[Tuple[int, float]]]:
-    """Safely extract per-ticker (ts, close) points from yf.download output (1 or many tickers)."""
-    out: Dict[str, List[Tuple[int, float]]] = {}
+def _extract_ohlc_map(df: pd.DataFrame, tickers: List[str]) -> Dict[str, List[Tuple[int, float, float]]]:
+    """Safely extract per-ticker (ts, high, close) points from yf.download output."""
+    out: Dict[str, List[Tuple[int, float, float]]] = {}
     if df is None or df.empty:
         return out
 
     if isinstance(df.columns, pd.MultiIndex):
-        if "Close" in df.columns.get_level_values(0):
+        lvl0 = df.columns.get_level_values(0)
+        lvl1 = df.columns.get_level_values(1)
+        if "Close" in lvl0:
             close_df = df["Close"]
+            high_df = df["High"] if "High" in lvl0 else None
             if isinstance(close_df, pd.Series):
                 if len(tickers) == 1:
-                    out[tickers[0]] = _series_to_points(close_df)
+                    h_s = high_df if isinstance(high_df, pd.Series) else None
+                    out[tickers[0]] = _df_to_points(h_s, close_df)
             else:
                 for t in tickers:
                     if t in close_df.columns:
-                        out[t] = _series_to_points(close_df[t])
-        elif "Close" in df.columns.get_level_values(1):
+                        h_s = high_df[t] if (high_df is not None and t in high_df.columns) else None
+                        out[t] = _df_to_points(h_s, close_df[t])
+        elif "Close" in lvl1:
             for t in tickers:
                 if (t, "Close") in df.columns:
-                    out[t] = _series_to_points(df[(t, "Close")])
+                    h_s = df[(t, "High")] if (t, "High") in df.columns else None
+                    out[t] = _df_to_points(h_s, df[(t, "Close")])
     else:
         if "Close" in df.columns and len(tickers) == 1:
-            out[tickers[0]] = _series_to_points(df["Close"])
+            h_s = df["High"] if "High" in df.columns else None
+            out[tickers[0]] = _df_to_points(h_s, df["Close"])
     return out
 
 
-def _fetch_single_ticker_isolated(code: str, market: str) -> List[Tuple[int, float]]:
+def _fetch_single_ticker_isolated(code: str, market: str) -> List[Tuple[int, float, float]]:
     """Isolated single-ticker fetch via yf.Ticker.history (does not touch shared._DFS)."""
     candidates = [f"{code}.TW", f"{code}.TWO"] if market == "TWSE" else [f"{code}.TWO", f"{code}.TW"]
     for t in candidates:
         try:
             hist = yf.Ticker(t).history(period="3y", interval="1wk", auto_adjust=True)
             if hist is not None and not hist.empty and "Close" in hist.columns:
-                pts = _series_to_points(hist["Close"])
+                h_s = hist["High"] if "High" in hist.columns else None
+                pts = _df_to_points(h_s, hist["Close"])
                 if len(pts) >= 2:
                     return pts
         except Exception:
@@ -126,10 +162,9 @@ def _fetch_single_ticker_isolated(code: str, market: str) -> List[Tuple[int, flo
 
 def _download_sync(missing: List[Dict[str, str]]) -> Dict[str, Dict[str, Any]]:
     now = time.time()
-    points_by_code: Dict[str, List[Tuple[int, float]]] = {}
+    points_by_code: Dict[str, List[Tuple[int, float, float]]] = {}
 
     if len(missing) <= 4:
-        # For small search queries (e.g. searching '2330' or '1558'), use isolated Ticker.history directly
         for it in missing:
             code = it["code"].strip().upper()
             pts = _fetch_single_ticker_isolated(code, it.get("market", "TWSE"))
@@ -157,13 +192,12 @@ def _download_sync(missing: List[Dict[str, str]]) -> Dict[str, Dict[str, Any]]:
                     progress=False,
                     threads=4,
                 )
-                for t, pts in _extract_close_map(df, tickers).items():
+                for t, pts in _extract_ohlc_map(df, tickers).items():
                     if len(pts) >= 2:
                         points_by_code[ticker_to_code[t]] = pts
             except Exception:
                 pass
 
-        # Fallback individually via isolated Ticker.history for any missed tickers
         for it in missing:
             code = it["code"].strip().upper()
             if code not in points_by_code:
@@ -182,15 +216,20 @@ def _download_sync(missing: List[Dict[str, str]]) -> Dict[str, Dict[str, Any]]:
                 "6m": {"pct": None, "spark": []},
                 "1y": {"pct": None, "spark": []},
                 "3y": {"pct": None, "spark": []},
+                "high_52w": None,
+                "near_52w_high_pct": None,
             }
             continue
 
+        high_52w, near_52w_pct = _compute_52w_high_proximity(pts)
         res = {
             "available": True,
             "1q": _slice_period(pts, 91),
             "6m": _slice_period(pts, 182),
             "1y": _slice_period(pts, 365),
             "3y": _slice_period(pts, 1095),
+            "high_52w": high_52w,
+            "near_52w_high_pct": near_52w_pct,
         }
         _MEM_CACHE[code] = (now, res)
         try:
@@ -203,7 +242,7 @@ def _download_sync(missing: List[Dict[str, str]]) -> Dict[str, Dict[str, Any]]:
 
 
 async def fetch_trends_batch(items: List[Dict[str, str]]) -> Dict[str, Dict[str, Any]]:
-    """Fetch 1Q / 6M / 1Y / 3Y price trends safely serialized via lock + disk/memory cache."""
+    """Fetch 1Q / 6M / 1Y / 3Y price trends and 52W high proximity safely via lock + disk/memory cache."""
     if not items:
         return {}
 
@@ -214,7 +253,7 @@ async def fetch_trends_batch(items: List[Dict[str, str]]) -> Dict[str, Dict[str,
     for it in items[:120]:
         code = it["code"].strip().upper()
         mem = _MEM_CACHE.get(code)
-        if mem and (now - mem[0]) < TREND_TTL_SECONDS and mem[1].get("available"):
+        if mem and (now - mem[0]) < TREND_TTL_SECONDS and mem[1].get("available") and "near_52w_high_pct" in mem[1]:
             out[code] = mem[1]
             continue
 
@@ -222,7 +261,7 @@ async def fetch_trends_batch(items: List[Dict[str, str]]) -> Dict[str, Dict[str,
         if cpath.exists() and (now - cpath.stat().st_mtime) < TREND_TTL_SECONDS:
             try:
                 data = json.loads(cpath.read_text(encoding="utf-8"))
-                if data.get("available"):
+                if data.get("available") and "near_52w_high_pct" in data:
                     _MEM_CACHE[code] = (now, data)
                     out[code] = data
                     continue
@@ -233,12 +272,11 @@ async def fetch_trends_batch(items: List[Dict[str, str]]) -> Dict[str, Dict[str,
 
     if missing:
         async with _YF_LOCK:
-            # Re-check cache after acquiring lock in case another queued request just fetched them
             still_missing = []
             for it in missing:
                 c = it["code"]
                 mem = _MEM_CACHE.get(c)
-                if mem and (now - mem[0]) < TREND_TTL_SECONDS and mem[1].get("available"):
+                if mem and (now - mem[0]) < TREND_TTL_SECONDS and mem[1].get("available") and "near_52w_high_pct" in mem[1]:
                     out[c] = mem[1]
                 else:
                     still_missing.append(it)

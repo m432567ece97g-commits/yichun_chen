@@ -14,6 +14,8 @@ export interface StockTrendData {
   '6m': PeriodTrendData;
   '1y': PeriodTrendData;
   '3y': PeriodTrendData;
+  high_52w?: number | null;
+  near_52w_high_pct?: number | null;
 }
 
 export interface RankedStockItem {

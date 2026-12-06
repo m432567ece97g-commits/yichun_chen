@@ -18,7 +18,7 @@ import {
   TrendingUp,
   Trophy,
 } from 'lucide-react';
-import { SparklineCell, TREND_PERIOD_OPTIONS } from './components/SparklineCell';
+import { High52wCell, SparklineCell, TREND_PERIOD_OPTIONS } from './components/SparklineCell';
 import { StockDetailModal } from './components/StockDetailModal';
 import type {
   CalcMode,
@@ -77,6 +77,7 @@ export default function App() {
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   const [trendPeriod, setTrendPeriod] = useState<TrendPeriod>('1y');
+  const [onlyStrongMomentum, setOnlyStrongMomentum] = useState(false);
   const [trendsMap, setTrendsMap] = useState<Record<string, StockTrendData>>({});
   const [trendsLoading, setTrendsLoading] = useState(false);
   const trendsRef = useRef<Record<string, StockTrendData>>({});
@@ -173,7 +174,14 @@ export default function App() {
 
   const meta = data?.meta;
   const items = data?.items ?? [];
-  const maxBarRatio = Math.max(200, items[0]?.liquidation_to_price_pct ?? 200);
+  const displayedItems = useMemo(() => {
+    if (!onlyStrongMomentum) return items;
+    return items.filter((it) => {
+      const pct = trendsMap[it.code]?.near_52w_high_pct;
+      return pct !== null && pct !== undefined && pct >= 85;
+    });
+  }, [items, onlyStrongMomentum, trendsMap]);
+  const maxBarRatio = Math.max(200, displayedItems[0]?.liquidation_to_price_pct ?? items[0]?.liquidation_to_price_pct ?? 200);
 
   // Progressively load 1Q/6M/1Y/3Y price trends in fast chunks of 25 without overlapping races
   useEffect(() => {
@@ -619,6 +627,18 @@ export default function App() {
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={() => setOnlyStrongMomentum((v) => !v)}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  onlyStrongMomentum
+                    ? 'border-rose-500 bg-rose-50 text-rose-700'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                }`}
+                title="只顯示目前收盤價在近 52 週最高價 85% 以上的強動能標的"
+              >
+                只看 52W 強動能 (≥85%)
+              </button>
               <span className="hidden text-[11px] text-slate-400 xl:inline">
                 點擊任一列查看財報拆解
               </span>
@@ -633,7 +653,7 @@ export default function App() {
               </p>
               <p className="mt-1 text-xs text-slate-500">約需 2～4 秒即完成全市場 1,800+ 檔排行</p>
             </div>
-          ) : items.length === 0 ? (
+          ) : displayedItems.length === 0 ? (
             <div className="py-16 text-center text-sm text-slate-400">
               沒有符合目前篩選條件的台股標的，請放寬篩選條件再試。
             </div>
@@ -641,7 +661,7 @@ export default function App() {
             <>
               {/* Mobile iPhone Card View (md:hidden) */}
               <div className={`divide-y divide-slate-100 md:hidden ${loading ? 'opacity-60' : 'opacity-100'}`}>
-                {items.map((row) => {
+                {displayedItems.map((row) => {
                   const badge = formatRatioBadge(row.liquidation_to_price_pct);
                   const barWidth = Math.max(
                     0,
@@ -745,16 +765,26 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="mt-2 flex items-center justify-between px-1">
-                        <span className="text-[11px] text-slate-400">
-                          {TREND_PERIOD_OPTIONS.find((o) => o.id === trendPeriod)?.label}股價走勢
-                        </span>
-                        <SparklineCell
-                          trend={trendsMap[row.code]}
-                          period={trendPeriod}
-                          loading={trendsLoading}
-                          compact
-                        />
+                      <div className="mt-2 flex items-center justify-between gap-2 px-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-slate-400">52W高點</span>
+                          <High52wCell
+                            trend={trendsMap[row.code]}
+                            loading={trendsLoading}
+                            compact
+                          />
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-slate-400">
+                            {TREND_PERIOD_OPTIONS.find((o) => o.id === trendPeriod)?.short}
+                          </span>
+                          <SparklineCell
+                            trend={trendsMap[row.code]}
+                            period={trendPeriod}
+                            loading={trendsLoading}
+                            compact
+                          />
+                        </div>
                       </div>
                     </div>
                   );
@@ -763,16 +793,20 @@ export default function App() {
 
               {/* Desktop Table View (hidden md:block) */}
               <div className={`hidden overflow-x-auto transition-opacity md:block ${loading ? 'opacity-60' : 'opacity-100'}`}>
-              <table className="w-full min-w-[1140px] text-left text-xs">
+              <table className="w-full min-w-[1260px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/90 text-slate-600">
                     <th className="w-20 px-4 py-3 text-center font-semibold">排名</th>
                     <th className="px-4 py-3 font-semibold">代號 / 名稱</th>
-                    <th className="w-52 px-4 py-3 text-right font-semibold text-emerald-800">
+                    <th className="w-48 px-4 py-3 text-right font-semibold text-emerald-800">
                       清算價值佔股價 (%)
                     </th>
                     <th className="px-3 py-3 text-right font-semibold">每股清算價值</th>
                     <th className="px-3 py-3 text-right font-semibold">最新收盤價</th>
+                    <th className="w-32 px-3 py-3 text-right font-semibold text-rose-700" title="最新收盤價 ÷ 近 52 週最高價，越接近 100% 動能越強">
+                      <div>52週高點動能</div>
+                      <div className="text-[10px] font-normal text-slate-400">越近100%越強</div>
+                    </th>
                     <th className="w-40 px-3 py-3 text-right font-semibold">
                       <div className="flex flex-col items-end gap-1">
                         <span>股價走勢</span>
@@ -801,7 +835,7 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {items.map((row) => {
+                  {displayedItems.map((row) => {
                     const badge = formatRatioBadge(row.liquidation_to_price_pct);
                     const barWidth = Math.max(
                       0,
@@ -925,6 +959,13 @@ export default function App() {
                             {row.change_pct > 0 ? '+' : ''}
                             {row.change_pct.toFixed(2)}%
                           </div>
+                        </td>
+
+                        <td className="px-3 py-3 text-right">
+                          <High52wCell
+                            trend={trendsMap[row.code]}
+                            loading={trendsLoading}
+                          />
                         </td>
 
                         <td className="px-3 py-3 text-right">

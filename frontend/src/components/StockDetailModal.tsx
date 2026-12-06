@@ -187,6 +187,29 @@ export const StockDetailModal: React.FC<Props> = ({ stock, trend, onClose }) => 
                   );
                 })}
               </div>
+              {trend.near_52w_high_pct != null && (
+                <div className="mt-2.5 flex items-center justify-between rounded-xl border border-rose-100 bg-rose-50/50 px-3 py-2 text-xs">
+                  <div>
+                    <span className="font-semibold text-slate-700">距離 52 週高點動能</span>
+                    {trend.high_52w != null && (
+                      <span className="ml-2 font-mono text-[11px] text-slate-500">
+                        （52週最高 {trend.high_52w.toFixed(2)} 元）
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className={`rounded-md px-2 py-0.5 font-mono text-xs font-bold tabular-nums ${
+                      trend.near_52w_high_pct >= 90
+                        ? 'bg-rose-600 text-white'
+                        : trend.near_52w_high_pct >= 80
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {trend.near_52w_high_pct.toFixed(1)}%
+                  </span>
+                </div>
+              )}
             </div>
           )}
 

@@ -104,3 +104,86 @@ export const SparklineCell: React.FC<Props> = ({ trend, period, loading, compact
     </div>
   );
 };
+
+interface High52wProps {
+  trend?: StockTrendData;
+  loading?: boolean;
+  compact?: boolean;
+}
+
+export const High52wCell: React.FC<High52wProps> = ({ trend, loading, compact = false }) => {
+  if (!trend) {
+    if (loading) {
+      return (
+        <div className="flex flex-col items-end gap-1">
+          <div className="h-4 w-12 animate-pulse rounded bg-slate-100" />
+          <div className="h-1.5 w-16 animate-pulse rounded bg-slate-100" />
+        </div>
+      );
+    }
+    return <span className="font-mono text-xs text-slate-300">—</span>;
+  }
+
+  const pct = trend.near_52w_high_pct;
+  const high52w = trend.high_52w;
+
+  if (pct === null || pct === undefined || !Number.isFinite(pct)) {
+    return <span className="font-mono text-[11px] text-slate-400">—</span>;
+  }
+
+  // 越接近 100% 動能越強（台股強勢採暖紅／橘色系）
+  const badgeCls =
+    pct >= 90
+      ? 'bg-rose-600 text-white'
+      : pct >= 80
+        ? 'bg-amber-100 text-amber-800 border border-amber-200'
+        : 'bg-slate-100 text-slate-600';
+
+  const barCls =
+    pct >= 90
+      ? 'bg-rose-500'
+      : pct >= 80
+        ? 'bg-amber-400'
+        : 'bg-slate-400';
+
+  const tip =
+    high52w != null
+      ? `最新收盤價為近 52 週最高價 (${high52w.toFixed(2)} 元) 的 ${pct.toFixed(1)}%（越接近 100% 動能越強）`
+      : `距離近 52 週高點 ${pct.toFixed(1)}%`;
+
+  if (compact) {
+    return (
+      <div className="flex items-center gap-1.5" title={tip}>
+        <span className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${badgeCls}`}>
+          {pct.toFixed(1)}%
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col items-end" title={tip}>
+      <div className="flex items-center gap-1">
+        {pct >= 95 && (
+          <span className="rounded bg-rose-50 px-1 py-0.5 text-[9px] font-bold text-rose-600">
+            創高區
+          </span>
+        )}
+        <span className={`rounded-md px-1.5 py-0.5 font-mono text-xs font-bold tabular-nums ${badgeCls}`}>
+          {pct.toFixed(1)}%
+        </span>
+      </div>
+      <div className="mt-1 h-1.5 w-20 overflow-hidden rounded-full bg-slate-100">
+        <div
+          style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
+          className={`h-full rounded-full ${barCls}`}
+        />
+      </div>
+      {high52w != null && (
+        <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+          52W高 {high52w.toFixed(1)}
+        </div>
+      )}
+    </div>
+  );
+};
