@@ -80,6 +80,20 @@ export interface RankingResponse {
   items: RankedStockItem[];
 }
 
+export interface AnnualLiquidationRecord {
+  year: string;
+  report_date: string;
+  year_end_price_date: string | null;
+  year_end_price: number | null;
+  bvps: number;
+  parent_equity_ratio: number;
+  ncav_per_share: number;
+  ncav_to_price_pct: number | null;
+  graham_per_share: number;
+  graham_to_price_pct: number | null;
+  ncav_yoy_pct: number | null;
+}
+
 export interface StockDetailBreakdown {
   available: boolean;
   code: string;
@@ -97,5 +111,6 @@ export interface StockDetailBreakdown {
   parent_equity_ratio?: number;
   graham_granular_per_share?: number | null;
   graham_granular_full_deduct_per_share?: number | null;
+  annual_history?: AnnualLiquidationRecord[];
   message?: string;
 }

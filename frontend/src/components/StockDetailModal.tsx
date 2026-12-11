@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Info, RefreshCw, Scale, ShieldAlert, TrendingUp, X } from 'lucide-react';
 import type { RankedStockItem, StockDetailBreakdown, StockTrendData } from '../types';
+import { AnnualHistorySection } from './AnnualHistorySection';
 import { TREND_PERIOD_OPTIONS } from './SparklineCell';
 
 interface Props {
@@ -211,6 +212,20 @@ export const StockDetailModal: React.FC<Props> = ({ stock, trend, onClose }) => 
                 </div>
               )}
             </div>
+          )}
+
+          {/* 4-Year Annual Q4 Liquidation History & Year-End Price Chart */}
+          {!loading && detail?.annual_history && detail.annual_history.length > 0 && (
+            <AnnualHistorySection
+              annualHistory={detail.annual_history}
+              latestPoint={{
+                label: `最新 ${stock.report_period}`,
+                price: stock.close_price,
+                ncav: stock.ncav_per_share,
+                graham: detail.graham_granular_per_share ?? null,
+                parentRatio: stock.parent_equity_ratio ?? 1,
+              }}
+            />
           )}
 
           {/* Official TWSE/TPEx Balance Sheet Summary */}
